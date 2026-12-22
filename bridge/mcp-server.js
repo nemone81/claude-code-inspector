@@ -30,7 +30,9 @@ const TOOLS = [
     name: 'list_my_browsers',
     description:
       'List all connected Chrome browser profiles with email, alias, tab counts, and sample tabs. ' +
-      'Use this to identify which browser to target with Claude in Chrome.',
+      'Use this to identify which browser to target with Claude in Chrome: claudeDeviceIds and links tie its ' +
+      'deviceIds to profiles, so name a browser to the user by alias or email, never by deviceId or "Browser 1". ' +
+      'For a deviceId with no link yet, call link_browser.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -43,6 +45,23 @@ const TOOLS = [
         query: { type: 'string', description: 'Substring to match against tab URLs and titles' },
       },
       required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'link_browser',
+    description:
+      'Find out which Chrome profile (email, alias) a Claude in Chrome deviceId belongs to, and remember it. ' +
+      'First, with Claude in Chrome: select_browser with that deviceId, then open a new tab at ' +
+      'https://example.com/#claude-link-<random> and keep it open. Then call this with the deviceId and the ' +
+      'same claude-link-<random> marker, and close the tab. Use a new marker for each browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deviceId: { type: 'string', description: 'The deviceId from Claude in Chrome list_connected_browsers' },
+        marker: { type: 'string', description: 'The unique text in the URL of the tab you opened there' },
+      },
+      required: ['deviceId', 'marker'],
       additionalProperties: false,
     },
   },
@@ -100,6 +119,14 @@ async function callTool(name, args) {
       const q = encodeURIComponent(args.query);
       return JSON.stringify(JSON.parse(await bridgeRequest('GET', `/browsers/find?q=${q}`)), null, 2);
     }
+    case 'link_browser': {
+      if (!args?.deviceId) throw new Error('missing required argument: deviceId');
+      if (!args?.marker) throw new Error('missing required argument: marker');
+      const query = new URLSearchParams({ deviceId: args.deviceId, marker: args.marker });
+      const result = JSON.parse(await bridgeRequest('POST', `/browsers/link?${query}`, { timeout: 10000 }));
+      if (!result.success) throw new Error(result.error);
+      return JSON.stringify(result, null, 2);
+    }
     case 'focus_browser': {
       if (!args?.id) throw new Error('missing required argument: id');
       const id = encodeURIComponent(args.id);
@@ -126,7 +153,7 @@ async function handle(msg) {
       reply(id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: 'claude-code-inspector', version: '4.1.2' },
+        serverInfo: { name: 'claude-code-inspector', version: '4.2.0' },
       });
       return;
 

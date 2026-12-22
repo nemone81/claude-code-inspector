@@ -94,12 +94,14 @@ function handleWsMessage(ws, raw) {
         tabs: msg.tabs || [],
         timestamp: msg.timestamp || Date.now(),
       });
+      sendAlias(ws);
       break;
 
     case 'companion_ping':
       if (!msg.profileId) return;
       ws.profileId = msg.profileId;
       companion.touch(msg.profileId);
+      sendAlias(ws); // aliases can be edited at any time: the badge follows
       break;
 
     case 'focus_ack':
@@ -111,6 +113,10 @@ function handleWsMessage(ws, raw) {
       });
       break;
   }
+}
+
+function sendAlias(ws) {
+  try { ws.send(JSON.stringify({ type: 'companion_alias', alias: companion.alias(ws.profileId) })); } catch { /* closing */ }
 }
 
 // Send a focus command to the extension instance for one profile and await its ack.
@@ -527,7 +533,13 @@ const server = http.createServer(async (req, res) => {
 
       // ── Companion endpoints ──
       case 'GET /browsers': {
-        json(res, req, 200, { browsers: companion.list() });
+        json(res, req, 200, { browsers: companion.list(), links: companion.links() });
+        return;
+      }
+
+      case 'POST /browsers/link': {
+        json(res, req, 200, await companion.link(
+          url.searchParams.get('deviceId'), url.searchParams.get('marker')));
         return;
       }
 
@@ -607,6 +619,7 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('  GET  /project/resolve?project= → dove sta il progetto dichiarato da una pagina');
   console.log('  GET  /browsers  → connected Chrome profiles (companion)');
   console.log('  GET  /browsers/find?q=      → find browser by tab url/title');
+  console.log('  POST /browsers/link?deviceId=&marker= → tie a Claude in Chrome browser to its profile');
   console.log('  POST /browsers/:id/focus    → bring a browser to the foreground');
   console.log('  GET  /health    → status');
   console.log(`\n✓ Companion aliases: ${ALIAS_FILE}\n`);

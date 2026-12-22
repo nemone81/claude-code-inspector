@@ -37,6 +37,7 @@ node dev-watch.js
 | `clipboardWrite` | Clipboard fallback when the bridge is offline |
 | `notifications` | Task progress / completion toasts |
 | `sidePanel` | The main UI |
+| `alarms` | Reconnects to the bridge after Chrome has suspended the service worker |
 | `tabs` | Companion: window/tab snapshots so the bridge can tell browser profiles apart |
 | `identity`, `identity.email` | Companion: profile email shown in `list_my_browsers` |
 

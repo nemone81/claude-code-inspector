@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Claude Code Inspector",
-  "version": "4.1.2",
+  "version": "4.2.0",
   "description": "Select DOM elements and send prompts to Claude Code",
   "minimum_chrome_version": "116",
   "permissions": [
     "activeTab",
     "scripting",
     "storage",
+    "alarms",
     "clipboardWrite",
     "notifications",
     "sidePanel",

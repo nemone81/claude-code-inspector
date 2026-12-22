@@ -4,6 +4,11 @@
 //
 // Aliases live in ~/.chrome-companion/aliases.json ({ profileId: "name" })
 // and are hot-reloaded on change.
+//
+// Links live next to them in links.json ({ deviceId: { profileId, email } }):
+// they tie the opaque deviceId Claude in Chrome uses to the profile behind it.
+// Extensions cannot read each other's storage, so the match goes through a tab:
+// the caller opens a unique URL in one browser, and we see who has it.
 
 const fs = require('fs');
 const os = require('os');
@@ -11,12 +16,16 @@ const path = require('path');
 
 const ALIAS_DIR = path.join(os.homedir(), '.chrome-companion');
 const ALIAS_FILE = path.join(ALIAS_DIR, 'aliases.json');
+const LINK_FILE = path.join(ALIAS_DIR, 'links.json');
+const MIN_MARKER_LENGTH = 8;
+const LINK_WAIT_MS = 5000; // snapshots are debounced by 500ms in the extension
 const STALE_TIMEOUT_MS = 120_000;
 const FOCUS_TIMEOUT_MS = 45_000;
 
 class CompanionStore {
-  constructor({ aliasFile = ALIAS_FILE, staleTimeoutMs = STALE_TIMEOUT_MS } = {}) {
+  constructor({ aliasFile = ALIAS_FILE, linkFile = path.join(path.dirname(aliasFile), 'links.json'), staleTimeoutMs = STALE_TIMEOUT_MS } = {}) {
     this.aliasFile = aliasFile;
+    this.linkFile = linkFile;
     this.staleTimeoutMs = staleTimeoutMs;
     this.browsers = new Map();       // profileId → { snapshot, lastSeen }
     this.pendingFocus = new Map();   // profileId → { resolve, timer }
@@ -74,6 +83,7 @@ class CompanionStore {
       id,
       alias: this.alias(id),
       email: entry.snapshot.email || '',
+      claudeDeviceIds: this.deviceIdsOf(id),
       windowCount: entry.snapshot.windows?.length || 0,
       tabCount: entry.snapshot.tabs?.length || 0,
       sampleTabs: sampleTabs(entry.snapshot.tabs, 5),
@@ -100,6 +110,69 @@ class CompanionStore {
       }
     }
     return matches;
+  }
+
+  // ── Claude in Chrome deviceId → profile ──
+  _readLinks() {
+    try {
+      const links = JSON.parse(fs.readFileSync(this.linkFile, 'utf8'));
+      return links && typeof links === 'object' && !Array.isArray(links) ? links : {};
+    } catch {
+      return {};
+    }
+  }
+
+  deviceIdsOf(profileId) {
+    return Object.entries(this._readLinks())
+      .filter(([, link]) => link?.profileId === profileId)
+      .map(([deviceId]) => deviceId);
+  }
+
+  // Every known link, connected or not: a browser stays recognisable even
+  // while its extension is asleep.
+  links() {
+    this.prune();
+    return Object.entries(this._readLinks()).map(([deviceId, link]) => ({
+      deviceId,
+      profileId: link.profileId,
+      alias: this.alias(link.profileId),
+      email: link.email || '',
+      connected: this.browsers.has(link.profileId),
+    }));
+  }
+
+  // Links deviceId to the only profile showing a tab whose URL has the marker.
+  async link(deviceId, marker, { waitMs = LINK_WAIT_MS, pollMs = 250 } = {}) {
+    if (!deviceId || typeof deviceId !== 'string') return { success: false, error: 'missing deviceId' };
+    if (typeof marker !== 'string' || marker.length < MIN_MARKER_LENGTH) {
+      return { success: false, error: `the marker must be at least ${MIN_MARKER_LENGTH} characters` };
+    }
+    const needle = marker.toLowerCase();
+    const deadline = Date.now() + waitMs;
+    for (;;) {
+      this.prune();
+      const owners = [...this.browsers].filter(([, entry]) =>
+        (entry.snapshot.tabs || []).some((t) => t.url && t.url.toLowerCase().includes(needle)));
+      if (owners.length > 1) {
+        return { success: false, error: 'more than one profile has a tab with this marker: use a new one' };
+      }
+      if (owners.length === 1) {
+        const [profileId, { snapshot }] = owners[0];
+        const links = this._readLinks();
+        links[deviceId] = { profileId, email: snapshot.email || '' };
+        fs.mkdirSync(path.dirname(this.linkFile), { recursive: true });
+        fs.writeFileSync(this.linkFile, JSON.stringify(links, null, 2), { mode: 0o600 });
+        return { success: true, deviceId, profileId, alias: this.alias(profileId), email: snapshot.email || '' };
+      }
+      if (Date.now() >= deadline) {
+        return {
+          success: false,
+          error: 'no connected profile has a tab with this marker: the Inspector extension is probably ' +
+            'not installed, or has no token, in that browser',
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
   }
 
   has(profileId) {
@@ -138,4 +211,4 @@ function sampleTabs(tabs, max) {
   return [...active, ...rest].slice(0, max).map((t) => ({ title: t.title, url: t.url }));
 }
 
-module.exports = { CompanionStore, sampleTabs, ALIAS_FILE, STALE_TIMEOUT_MS };
+module.exports = { CompanionStore, sampleTabs, ALIAS_FILE, LINK_FILE, STALE_TIMEOUT_MS };
