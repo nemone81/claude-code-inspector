@@ -16,7 +16,7 @@
   "scripts": {
     "start": "node server.js",
     "mcp": "node mcp-server.js",
-    "test": "node --test 'test/**/*.test.js'",
+    "test": "node --test test/*.test.js",
     "lint": "eslint --config ../eslint.config.js .."
   },
   "keywords": [
