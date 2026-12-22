@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.0] - 2026-12-22
+
+### Added
+- **`link_browser` MCP tool**: ties the opaque `deviceId` Claude in Chrome uses ("Browser 1", "Browser 2") to the Chrome profile behind it, so a browser can be named by email or alias. `list_my_browsers` now reports the known links, including those of profiles not connected right now.
+- The toolbar badge shows which profile you are in (alias, or a label taken from the email); the full email is in the tooltip. New `alarms` permission.
+
+### Fixed
+- The extension lost the bridge and did not come back until the panel was opened: the keepalive went out every 45s but Chrome suspends the service worker after 30s without traffic, and the reconnect timer died with it. The ping is now every 20s and an alarm retries every 30s.
+
 ## [4.1.2] - 2026-09-01
 
 ### Fixed

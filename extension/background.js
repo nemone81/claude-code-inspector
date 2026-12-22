@@ -1,7 +1,12 @@
 // Claude Code Inspector — Background Service Worker (v4)
-// WebSocket connection to the bridge (an active WS keeps the MV3 service
-// worker alive on Chrome 116+, no alarms needed), element capture for the
-// verification loop, screenshot cropping.
+// WebSocket connection to the bridge, element capture for the verification
+// loop, screenshot cropping.
+//
+// Only WS *traffic* keeps an MV3 worker alive (Chrome suspends it after 30s
+// without any), hence the 20s companion ping. With the bridge down there is no
+// traffic and setTimeout dies with the worker: the alarm is what wakes it up.
+
+importScripts('lib/profile-badge.js');
 
 let config = { bridgeUrl: 'http://localhost:3131', token: '', projectPath: '' };
 let ws = null;
@@ -19,7 +24,16 @@ async function loadConfig() {
   if (saved.config) config = { ...config, ...saved.config };
 }
 
+const RECONNECT_ALARM = 'bridge-reconnect';
+
 loadConfig().then(connectWS);
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === RECONNECT_ALARM) loadConfig().then(connectWS);
+});
+// Re-creating an existing alarm would push its next run back at every wake-up.
+chrome.alarms.get(RECONNECT_ALARM).then((alarm) => {
+  if (!alarm) chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 0.5 });
+});
 chrome.runtime.onStartup.addListener(() => loadConfig().then(connectWS));
 chrome.runtime.onInstalled.addListener((details) => {
   loadConfig().then(connectWS);
@@ -98,6 +112,7 @@ function handleBridgeEvent(msg) {
   switch (msg.type) {
     case 'task_start':
       showNotification(msg.taskId, '⏳ Claude is working…', truncate(msg.prompt, 80), 0);
+      taskBadge = true;
       chrome.action.setBadgeText({ text: '…' });
       chrome.action.setBadgeBackgroundColor({ color: '#CC785C' });
       break;
@@ -109,7 +124,8 @@ function handleBridgeEvent(msg) {
       break;
 
     case 'task_done': {
-      chrome.action.setBadgeText({ text: '' });
+      taskBadge = false;
+      showProfileBadge();
       chrome.notifications.clear(msg.taskId);
       if (msg.success) {
         const filesInfo = msg.filesModified > 0 ? ` · ${msg.filesModified} files modified` : '';
@@ -135,12 +151,17 @@ function handleBridgeEvent(msg) {
       break;
 
     case 'session_reset':
-      chrome.action.setBadgeText({ text: '' });
+      taskBadge = false;
+      showProfileBadge();
       break;
 
     case 'capture_request':
       handleCaptureRequest(msg);
       return; // handled asynchronously; still forward below for panel logging
+
+    case 'companion_alias':
+      chrome.storage.local.set({ companionAlias: msg.alias || '' }).then(showProfileBadge);
+      return;
 
     case 'focus_request':
       handleFocusRequest();
@@ -405,6 +426,26 @@ async function getProfileEmail() {
   }
 }
 
+// Toolbar badge: which profile is this? While a task runs its "…" wins.
+let taskBadge = false;
+
+async function showProfileBadge() {
+  if (taskBadge) return;
+  const [email, saved] = await Promise.all([
+    getProfileEmail(),
+    chrome.storage.local.get(['companionAlias']),
+  ]);
+  if (taskBadge) return; // a task started while we were reading
+  const profile = { alias: saved.companionAlias || '', email };
+  const name = [profile.alias, email].filter(Boolean).join(' · ');
+  chrome.action.setBadgeBackgroundColor({ color: ProfileBadge.badgeColor(profile) });
+  chrome.action.setBadgeText({ text: ProfileBadge.badgeLabel(profile) });
+  chrome.action.setTitle({ title: name ? `Claude Code Inspector — ${name}` : 'Claude Code Inspector' });
+}
+
+showProfileBadge();
+chrome.identity.onSignInChanged.addListener(showProfileBadge);
+
 async function collectSnapshot() {
   const [profileId, email, domains, windows] = await Promise.all([
     getProfileId(),
@@ -469,8 +510,9 @@ chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
 chrome.windows.onCreated.addListener(debouncedSnapshot);
 chrome.windows.onRemoved.addListener(debouncedSnapshot);
 
-// Keepalive: refresh lastSeen on the bridge (sends a full snapshot only on change).
-setInterval(() => sendCompanionSnapshot(), 45000);
+// Keepalive for both sides: refreshes lastSeen on the bridge and, being under
+// Chrome's 30s idle limit, keeps this worker from being suspended.
+setInterval(() => sendCompanionSnapshot(), 20000);
 
 async function handleFocusRequest() {
   const profileId = await getProfileId();

@@ -84,3 +84,39 @@ test('sampleTabs caps the list and prioritizes active tabs', () => {
   assert.equal(sample.length, 2);
   assert.equal(sample[0].title, 't2');
 });
+
+const tab = (url) => ({ title: 'x', url, active: true, windowId: 1 });
+
+test('link ties a deviceId to the profile holding the marker tab, and survives a restart', async () => {
+  const aliasFile = tmpAliasFile({ p2: 'work' });
+  const store = new CompanionStore({ aliasFile });
+  store.upsert('p1', snapshot([tab('https://other.test')], 'one@test.local'));
+  store.upsert('p2', snapshot([tab('https://example.com/#claude-link-ab12')], 'two@test.local'));
+
+  const result = await store.link('dev-2', 'claude-link-ab12');
+  assert.deepEqual(result, { success: true, deviceId: 'dev-2', profileId: 'p2', alias: 'work', email: 'two@test.local' });
+  assert.deepEqual(store.list().map((b) => b.claudeDeviceIds), [[], ['dev-2']]);
+
+  const restarted = new CompanionStore({ aliasFile });
+  assert.deepEqual(restarted.links(), [
+    { deviceId: 'dev-2', profileId: 'p2', alias: 'work', email: 'two@test.local', connected: false },
+  ]);
+});
+
+test('link waits for a snapshot that has not arrived yet', async () => {
+  const store = new CompanionStore({ aliasFile: tmpAliasFile() });
+  setTimeout(() => store.upsert('p1', snapshot([tab('https://example.com/#claude-link-late')])), 30);
+  const result = await store.link('dev-1', 'claude-link-late', { waitMs: 2000, pollMs: 10 });
+  assert.equal(result.profileId, 'p1');
+});
+
+test('link refuses to guess: no match, two matches, weak marker', async () => {
+  const store = new CompanionStore({ aliasFile: tmpAliasFile() });
+  const fast = { waitMs: 20, pollMs: 5 };
+  assert.match((await store.link('d', 'claude-link-none', fast)).error, /no connected profile/);
+  store.upsert('p1', snapshot([tab('https://example.com/#claude-link-dup')]));
+  store.upsert('p2', snapshot([tab('https://example.com/#claude-link-dup')]));
+  assert.match((await store.link('d', 'claude-link-dup', fast)).error, /more than one/);
+  assert.match((await store.link('d', 'com', fast)).error, /at least/);
+  assert.deepEqual(store.links(), []);
+});

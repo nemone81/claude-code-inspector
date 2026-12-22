@@ -41,13 +41,14 @@ Tools:
 - `get_selected_element` — the element(s) currently selected in the extension (selector, styles, HTML, source file/line on dev builds).
 - `list_my_browsers` — connected Chrome profiles with email, alias, tab counts, sample tabs.
 - `find_browser` — which browser has a tab matching a URL/title substring.
+- `link_browser` — tie a Claude in Chrome `deviceId` to its profile, through a tab opened with a unique marker in the URL.
 - `focus_browser` — bring a profile's window to the foreground.
 
 It uses the same token file and `INSPECTOR_BRIDGE_URL` (default `http://127.0.0.1:3131`).
 
 ## Companion
 
-Every Chrome profile running the extension announces itself over the WS: a stable profile id, the profile email, and the window/tab list. Snapshots are sent **only when something changed** (a light ping keeps the profile alive in between); URLs of sensitive domains (password managers, payment providers, Google accounts — configurable via the `sensitiveDomains` key in the extension's storage) are redacted. Profiles disappear after ~2 min of silence or when their WS drops. Human-readable aliases live in `~/.chrome-companion/aliases.json` (`{ "profileId": "name" }`, hot-reloaded).
+Every Chrome profile running the extension announces itself over the WS: a stable profile id, the profile email, and the window/tab list. Snapshots are sent **only when something changed** (a light ping keeps the profile alive in between); URLs of sensitive domains (password managers, payment providers, Google accounts — configurable via the `sensitiveDomains` key in the extension's storage) are redacted. Profiles disappear after ~2 min of silence or when their WS drops. Human-readable aliases live in `~/.chrome-companion/aliases.json` (`{ "profileId": "name" }`, hot-reloaded) and also label the extension's toolbar badge. Links between Claude in Chrome device ids and profiles are kept in `~/.chrome-companion/links.json`.
 
 ## Configuration
 

@@ -83,6 +83,8 @@ module.exports = [
         EyeDropper: 'readonly',
         module: 'writable',
         PromptBuilder: 'readonly',
+        ProfileBadge: 'readonly',
+        importScripts: 'readonly',
       },
     },
     rules: commonRules,
